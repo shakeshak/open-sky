@@ -3905,29 +3905,33 @@ const BG=["Body002", "Body003", "Boney001", "Boney002", "Bottom_Cape_Ring002", "
 const R=new THREE.WebGLRenderer({antialias:true,alpha:true});R.outputEncoding=THREE.sRGBEncoding;R.setPixelRatio(Math.min(devicePixelRatio,2));box.append(R.domElement);
 const scene=new THREE.Scene();scene.fog=new THREE.Fog(0xd8d0da,70,280);
 const W=7.21,cam=new THREE.PerspectiveCamera(16,1,1,600);
-const fit=()=>{const w=box.clientWidth,h=box.clientHeight,a=w/h,vh=Math.max(14,10/a);
+const fit=()=>{const w=box.clientWidth,h=box.clientHeight,a=w/h,vh=Math.max(14,10/a)*(matchMedia('(pointer:coarse)').matches?1.35:1);
 cam.aspect=a;cam.fov=2*Math.atan(vh/2/40)*180/Math.PI;cam.position.set(.2,3.2,44);cam.rotation.x=-.02;cam.updateProjectionMatrix();delete cam.userData.base;R.setSize(w,h,false)};
 addEventListener('resize',fit);fit();
 const keys=new Set(),used=['Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
 addEventListener('keydown',e=>{if(used.includes(e.code)){e.preventDefault();keys.add(e.code)}});
 addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());
 
-const tilt={turn:0,climb:0},drag={turn:0,climb:0};
+const tilt={owed:0,climb:0},drag={turn:0,climb:0};
 if(matchMedia('(pointer:coarse)').matches){
   const bar=document.createElement('div');bar.id='touch';
   bar.innerHTML='<button id="tb">Turn on tilt</button><button id="bb">Hold to boost</button><p id="tm" role="status">Drag anywhere to steer</p>';
   document.body.append(bar);
   const tb=document.getElementById('tb'),bb=document.getElementById('bb'),tm=document.getElementById('tm');
   const clamp=v=>Math.max(-1,Math.min(1,v)),dead=v=>Math.abs(v)<3?0:clamp((v-Math.sign(v)*3)/22);
-  let zero=null,on=false,got=false;
-  const read=e=>{if(e.beta===null||e.gamma===null)return;
-    if(!got){got=true;tb.textContent='Re-center tilt';tm.textContent='Tilt to steer'}
-    const a=(screen.orientation?screen.orientation.angle:window.orientation||0),g=e.gamma,be=e.beta;
-    const [x,y]=a===90?[be,-g]:a===270||a===-90?[-be,g]:[g,be];
-    if(!zero)zero=[x,y];
-    tilt.turn=dead(x-zero[0]);tilt.climb=dead(y-zero[1])};
-  const recenter=()=>{zero=null;tilt.turn=tilt.climb=0};
-  addEventListener('orientationchange',recenter);
+  let last=null,level=null,on=false,got=false;
+  const read=e=>{if(e.alpha===null||e.beta===null||e.gamma===null)return;
+    if(!got){got=true;tb.textContent='Re-center';tm.textContent='Turn your phone to steer'}
+    const k=Math.PI/180,a=e.alpha*k,be=e.beta*k,g=e.gamma*k;
+    const x=-(Math.cos(a)*Math.sin(g)+Math.sin(a)*Math.sin(be)*Math.cos(g)),y=-(Math.sin(a)*Math.sin(g)-Math.cos(a)*Math.sin(be)*Math.cos(g)),z=-Math.cos(be)*Math.cos(g);
+    const up=Math.asin(clamp(z))/k;
+    if(level===null)level=up;
+    tilt.climb=dead(up-level);
+    if(Math.hypot(x,y)<.3){last=null;return}
+    const yaw=Math.atan2(y,x);
+    if(last!==null)tilt.owed+=Math.atan2(Math.sin(yaw-last),Math.cos(yaw-last));
+    last=yaw};
+  const recenter=()=>{last=level=null;tilt.owed=tilt.climb=0};
   tb.onclick=async()=>{
     recenter();if(on&&got)return;
     const D=window.DeviceOrientationEvent;
@@ -4072,7 +4076,10 @@ new THREE.GLTFLoader().parse(b,'',g=>{
   R.setAnimationLoop(()=>{
     const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime,ease=Math.min(1,dt*3);mix.update(dt);
     speed=Math.max(0,Math.min(45,speed+axis(['KeyW'],['KeyS'])*dt*18));
-    cur.turn+=(Math.max(-1,Math.min(1,axis(['KeyD','ArrowRight'],['KeyA','ArrowLeft'])+tilt.turn+drag.turn))-cur.turn)*ease;
+    const hand=axis(['KeyD','ArrowRight'],['KeyA','ArrowLeft'])+drag.turn;if(hand||keys.has('KeyR'))tilt.owed=0;
+    cur.hand=(cur.hand||0)+(Math.max(-1,Math.min(1,hand))-(cur.hand||0))*ease;
+    const want=hand?0:Math.max(-2.5,Math.min(2.5,-tilt.owed*3));cur.tilt=(cur.tilt||0)+(want-(cur.tilt||0))*Math.min(1,dt*8);
+    tilt.owed+=cur.tilt*dt*.7;cur.turn=cur.hand+cur.tilt;
     cur.climb+=(Math.max(-1,Math.min(1,axis(['ArrowUp'],['ArrowDown'])+tilt.climb+drag.climb))-cur.climb)*ease;
     heading-=cur.turn*dt*.7;
     boost+=((keys.has('Space')?1:0)-boost)*Math.min(1,dt*3);const pace=speed+boost*35;
@@ -4080,8 +4087,8 @@ new THREE.GLTFLoader().parse(b,'',g=>{
     rig.rotation.y=heading;
     rig.position.x-=Math.sin(heading)*pace*dt;rig.position.z-=Math.cos(heading)*pace*dt;
     rig.position.y=Math.max(-5,Math.min(40,rig.position.y+cur.climb*dt*10));
-    ship.position.set(cur.turn*.6,Math.sin(t*1.8)*.05+cur.climb*.3,0);
-    ship.rotation.set(cur.climb*.16,-cur.turn*.22,-cur.turn*.17);
+    const lean=Math.max(-1,Math.min(1,cur.turn));ship.position.set(lean*.6,Math.sin(t*1.8)*.05+cur.climb*.3,0);
+    ship.rotation.set(cur.climb*.16,-lean*.22,-lean*.17);
     const rx=Math.cos(heading),rz=-Math.sin(heading),push=new THREE.Vector3();
     world.forEach(w=>{const p=w.base||w.o.position;let yr=0;
       if(w.base){yr=Math.sin(t*.23+w.ph*2)*.22+Math.sin(t*.11+w.ph)*.12;w.yaw+=yr*dt;p.x-=Math.sin(w.yaw)*w.v*dt;p.z-=Math.cos(w.yaw)*w.v*dt}
